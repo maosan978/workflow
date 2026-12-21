@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
 <meta name="theme-color" content="#4f46e5">
-<meta name="workflow-version" content="2026.10.03.1">
+<meta name="workflow-version" content="2026.12.21.1">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -1347,7 +1347,7 @@ input[type="text"]:focus,input[type="number"]:focus,textarea:focus{border-color:
   else root.WorkflowConfig = factory();
 })(typeof self !== 'undefined' ? self : this, function() {
   return {
-    appVersion: '2026.10.03.1',
+    appVersion: '2026.12.21.1',
     schemaVersion: 9,
     typeLabels: {
       general: '通用',
@@ -3402,7 +3402,7 @@ var _githubSaveInProgress = false;
 var _githubSaveQueued = false;
 var _githubQueuedFeedback = false;
 var WF_SCHEMA_VERSION = (window.WorkflowConfig && window.WorkflowConfig.schemaVersion) || 9;
-var WF_APP_VERSION = (window.WorkflowConfig && window.WorkflowConfig.appVersion) || '2026.10.03.1';
+var WF_APP_VERSION = (window.WorkflowConfig && window.WorkflowConfig.appVersion) || '2026.12.21.1';
 var WORKFLOW_KATEX_FONT_RULE='.katex,.math-fallback{font-family:var(--app-font-math)!important}.katex .katex-html{font-family:var(--app-font-math)!important}.katex .katex-html .mord:not(.mathbb):not(.mathcal):not(.mathfrak):not(.amsrm),.katex .katex-html .mord.mathnormal,.katex .katex-html .mord.mathit,.katex .katex-html .mord.mathrm,.katex .katex-html .mord.mathbf,.katex .katex-html .mop:not(.op-symbol):not(.mathbb):not(.mathcal):not(.mathfrak):not(.amsrm),.katex .katex-html .mbin,.katex .katex-html .mrel,.katex .katex-html .mopen,.katex .katex-html .mclose,.katex .katex-html .mpunct,.katex .katex-html .minner,.katex .katex-html .text{font-family:var(--app-font-math)!important;}';
 window.workflowKatexFontStyleHTML=function(){return '<style>'+WORKFLOW_KATEX_FONT_RULE+'</style>';};
 window.workflowKatexStyleHTML=function(){
@@ -5540,6 +5540,34 @@ window.runWorkflowSelfCheck = function(){
 /* --- Card builder helpers --- */
 function _exH(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function _mdSafeSource(text){ return String(text || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+// A second ^ inside an unfinished formula is TeX, even on paste. Protect
+// through the matching delimiter or the end of this line of the draft.
+function _mdDollarSpans(source,replace){
+  if(!source.includes('$'))return source;
+  var out='',cursor=0,start=-1,delimiter='',lastPair=source.lastIndexOf('$$');
+  for(var i=0;i<=source.length;i++){
+    var ch=source[i];
+    if(ch==='\\'&&i+1<source.length&&source[i+1]!=='\n'){i++;continue;}
+    if(start<0){
+      if(ch!=='$')continue;
+      start=i;delimiter=source[i+1]==='$'?'$$':'$';i+=delimiter.length-1;
+    }else if(i===source.length||(ch==='\n'&&(delimiter==='$'||lastPair<i))||(ch==='$'&&source.startsWith(delimiter,i))){
+      var closed=ch==='$',end=closed?i+delimiter.length:i;
+      out+=source.slice(cursor,start)+replace(source.slice(start,end),closed,start);
+      cursor=end;start=-1;if(closed)i=end-1;
+    }
+  }
+  return out+source.slice(cursor);
+}
+window._mdDollarSpans=_mdDollarSpans;
+function _mdLiteralMath(value,closed){
+  // Keep TeX punctuation literal through both Markdown passes. The browser
+  // decodes the entities before KaTeX or the editor reads the text nodes.
+  return value.replace(/[\\*_~\[\]|^=+%]|\n/g,function(ch){
+    if(ch==='\n'&&!closed)return ch;
+    return '&#'+ch.charCodeAt(0)+';';
+  });
+}
 function _mdExtendedSafeSource(text){
   var held=[];
   function hold(value){var key='\uE252'+held.length+'\uE253';held.push(value);return key;}
@@ -5554,7 +5582,8 @@ function _mdExtendedSafeSource(text){
     source=protectCode(source,marked.Lexer.lexInline(source),'codespan');
   }
   source=_mdSafeSource(source).replace(/^([ \t]*)(?:&gt;[ \t]*)+/gm,function(value){return value.replace(/&gt;/g,'>');});
-  source=source.replace(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\([^\n]+\\\)|\\\[[^\n]+\\\]|`[^`\n]+`)/g,function(value){return hold(value);});
+  source=_mdDollarSpans(source,_mdLiteralMath);
+  source=source.replace(/(\\\([^\n]+\\\)|\\\[[^\n]+\\\]|`[^`\n]+`)/g,function(value){return hold(value);});
   source=source.replace(/==([^=\n]+)==/g,'<mark>$1</mark>').replace(/\+\+([^+\n]+)\+\+/g,'<u>$1</u>').replace(/\^([^\^\n]+)\^/g,'<sup>$1</sup>').replace(/(^|[^~])~([^~\n]+)~/g,'$1<sub>$2</sub>').replace(/%%([^%\n]+)%%/g,'<span class="md-comment">$1</span>');
   return source.replace(/\uE252(\d+)\uE253/g,function(_,index){return held[Number(index)]||'';});
 }
@@ -5578,9 +5607,9 @@ function _basicMarkdownHtml(text){
   function inline(s){
     var held=[];
     function hold(value){var key='\uE250'+held.length+'\uE251';held.push(value);return key;}
-    s=String(s||'')
-      .replace(/(\$\$[^$]+\$\$|\$[^$\n]+\$|\\\([^\n]+\\\)|\\\[[^\n]+\\\])/g,function(value){return hold(value);})
-      .replace(/`([^`]+)`/g,function(_,value){return hold('<code>'+value+'</code>');})
+    s=String(s||'').replace(/`([^`]+)`/g,function(_,value){return hold('<code>'+value+'</code>');});
+    s=_mdDollarSpans(s,_mdLiteralMath)
+      .replace(/(\\\([^\n]+\\\)|\\\[[^\n]+\\\])/g,function(value){return hold(value);})
       .replace(/!\[([^\]]*)\]\(([^)]+)\)/g,function(_,alt,url){return hold('<img alt="'+alt.replace(/"/g,'&quot;')+'" src="'+url.replace(/"/g,'&quot;')+'">');})
       .replace(/\[([^\]]+)\]\(([^)]+)\)/g,function(_,label,url){return hold('<a href="'+url.replace(/"/g,'&quot;')+'">'+label+'</a>');})
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
@@ -13608,6 +13637,21 @@ window.handleImportFile = function(event) {
     if(!options.deferPosition)_syncRichSourcePosition(container,selectionResult&&selectionResult.index);
     return result;
   }
+  // A plain paste or a second ^ inside a draft should leave the native
+  // selection intact. A paste with earlier completed markup still renders.
+  function _richEditingMathDraft(previous,result){
+    if(!result||typeof result.index!=='number')return false;
+    var text=result.markdown,at=result.index,start=text.lastIndexOf('\n',at-1)+1;
+    var end=text.indexOf('\n',at);if(end<0)end=text.length;
+    var line=text.slice(start,end),draft=-1;
+    if(!line.includes('$')||line.includes('`'))return false;
+    window._mdDollarSpans(line,function(value,closed,offset){
+      if(!closed)draft=start+offset;
+      return value;
+    });
+    if(draft<0||at<=draft)return false;
+    return previous.startsWith(text.slice(0,draft))&&previous.endsWith(text.slice(end));
+  }
   function _richCompletedFormat(result,eventInfo){
     if(!result||typeof result.index!=='number')return false;
     eventInfo=eventInfo||{};
@@ -14456,9 +14500,12 @@ window.handleImportFile = function(event) {
       // character. Compare signatures only for empty-data IME events or an
       // actual Markdown delimiter, so ordinary long-document typing stays on
       // the incremental path.
-      if(!completedFormat&&result)completedFormat=_richCompletedFormat(result,eventInfo);
       var completedData=String(eventInfo&&eventInfo.data||'');
-      if(!completedFormat&&eventInfo&&result&&(completedData===''||/[\n$\\*_~`+=^%\])|]/.test(completedData))&&_richCompletedFormatDelta(sourceBefore,result.markdown))completedFormat=true;
+      if(!completedFormat&&result)completedFormat=_richCompletedFormat(result,eventInfo);
+      var mayComplete=completedData===''||/[\n$\\*_~`+=^%\])|]/.test(completedData);
+      var draft=(completedFormat||mayComplete)&&eventInfo&&/^insert(?:Text|CompositionText|FromPaste|FromDrop)$/.test(eventInfo.inputType)&&_richEditingMathDraft(sourceBefore,result);
+      if(draft)completedFormat=false;
+      else if(!completedFormat&&eventInfo&&result&&mayComplete&&_richCompletedFormatDelta(sourceBefore,result.markdown))completedFormat=true;
       if(!keepNativeCaret&&result&&completedFormat){container._wfDeferredSurfaceSync=false;container._wfDeferredRichResult=null;_rerenderCompletedRichFormat(container,result);_syncRichSourcePosition(container,result.index);}
       // A bounded single-block patch is cheap enough to broadcast at the max
       // commit itself. Only structural/full-view updates need the extra pause.
@@ -15171,9 +15218,9 @@ window.handleImportFile = function(event) {
 
 <!--
 workflow_tool build
-version: 2026.10.03.1
-sourceSha256: c735ad69d912473fc31d42da73a8d0d0bec9bba090f388fa5f68dfb93835d75e
-configSha256: d84266abbb08732b4a88b22b59d285e5e52f91304fface235cd90d4c20206427
+version: 2026.12.21.1
+sourceSha256: 5ccd88f3da7edb3bc0b4f485721aa3ab97f61c056825e2a4402c6caa28a21a93
+configSha256: 9e1ca5ea6cc6030c794bdec91a5dafca3919e45a95d9e7df5e4872803d35c69f
 coreSha256: e11c59692e6777662a581daa1e1485651eb47cbcfa655aba17a2c0e79f961cfe
 appSha256: 2f24aa03f02a5b051051aad95e186b81abef342d0af6958c66b79307c3dc0db3
 exportSha256: 13ad148412f079c37fed48892779a4c15a69b986b274bf432dd0506e64c0fa2a
